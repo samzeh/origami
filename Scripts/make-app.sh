@@ -35,7 +35,7 @@ PLIST
 
 # Sign with a real identity when one exists. An ad-hoc signature changes on every
 # rebuild, which silently invalidates the Accessibility grant each time.
-IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk 'NR==1 {print $2}')}"
+IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk '$1 == "1)" {print $2}')}"
 if [ -n "$IDENTITY" ]; then
     codesign --force --options runtime --sign "$IDENTITY" "$APP"
     echo "Signed with: $IDENTITY"
