@@ -40,14 +40,37 @@ private struct FakeTerminator: AppTerminating, @unchecked Sendable {
     }
 }
 
+/// Plays out a script, one step per look at whether the app is running. The last step stays.
 @MainActor
-private struct FakeProbe: AppProbing {
-    let running: Bool
-    func isRunning(pid: pid_t) -> Bool { running }
+private final class FakeProbe: AppProbing {
+    struct Step {
+        var running = true
+        /// Window ids on screen; 1 is the window being quit.
+        var windows: [CGWindowID] = [1]
+    }
+
+    var steps: [Step]
+    /// Before the app is asked to quit, only its window is there.
+    private(set) var step = Step()
+
+    init(_ steps: [Step]) { self.steps = steps }
+
+    func isRunning(pid: pid_t) -> Bool {
+        step = steps.count > 1 ? steps.removeFirst() : steps[0]
+        return step.running
+    }
     func isFrontmost(pid: pid_t) -> Bool { true }
-    func visibleWindows(ofPID pid: pid_t) -> [WindowInfo] { [] }
     func windowExists(_ id: CGWindowID) -> Bool { true }
-    func fillsADisplay(_ window: WindowInfo) -> Bool { false }
+    /// Window 99 stands for the blank one macOS shows as a full-screen window closes.
+    func fillsADisplay(_ window: WindowInfo) -> Bool { window.id == 99 }
+    func visibleWindows(ofPID pid: pid_t) -> [WindowInfo] {
+        step.windows.map {
+            WindowInfo(
+                id: $0, ownerPID: pid, layer: 0,
+                bounds: CGRect(x: 0, y: 0, width: 400, height: 300), alpha: 1, title: nil
+            )
+        }
+    }
 }
 
 @MainActor
@@ -72,7 +95,8 @@ private func makeWindow() -> WindowInfo {
 private func makeCoordinator(
     recorder: Recorder,
     captureFails: Bool = false,
-    processDies: Bool = true
+    processDies: Bool = true,
+    script: [FakeProbe.Step]? = nil
 ) -> (QuitCoordinator, FakeOverlay) {
     let overlay = FakeOverlay(recorder: recorder)
     var timing = QuitCoordinator.Timing()
@@ -81,7 +105,7 @@ private func makeCoordinator(
     let coordinator = QuitCoordinator(
         capturer: FakeCapturer(recorder: recorder, failure: captureFails ? CaptureFailed() : nil),
         terminator: FakeTerminator(recorder: recorder),
-        probe: FakeProbe(running: !processDies),
+        probe: FakeProbe(script ?? [.init(running: !processDies)]),
         overlay: overlay,
         mainDisplayHeight: 1000,
         timing: timing
@@ -159,5 +183,29 @@ struct QuitCoordinatorTests {
 
         #expect(outcomes.contains(.ignored))
         #expect(recorder.events.filter { $0 == "terminate" }.count == 1)
+    }
+
+    // MARK: - Apps that ask something first
+
+    @Test("a question is uncovered at once")
+    func uncoversQuestion() async {
+        let recorder = Recorder()
+        let (coordinator, _) = makeCoordinator(
+            recorder: recorder, script: [.init(), .init(windows: [2, 1])]
+        )
+
+        #expect(await coordinator.handleQuit(of: makeWindow()) == .asked)
+        #expect(recorder.events == ["capture", "show", "terminate", "dismiss"])
+    }
+
+    @Test("the blank window as full screen closes is not a question")
+    func blankWindowIsNotAQuestion() async {
+        let recorder = Recorder()
+        let (coordinator, _) = makeCoordinator(
+            recorder: recorder, script: [.init(), .init(windows: [99]), .init(running: false, windows: [])]
+        )
+
+        #expect(await coordinator.handleQuit(of: makeWindow()) == .quit)
+        #expect(recorder.events.last == "foldAway")
     }
 }

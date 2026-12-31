@@ -32,13 +32,17 @@ public protocol OverlayPresenting: AnyObject {
 
 /// Runs the swap: cover the window, ask the app to quit, then animate only once the
 /// app has really gone. Every failure path still quits the app.
+///
+/// An app may ask something first ("Do you want to save?"). Then the cover comes straight off.
 @MainActor
 public final class QuitCoordinator {
 
     public enum Outcome: Equatable, Sendable {
         /// App died; the snapshot folded away.
         case quit
-        /// App is still running (a save dialog, most likely); snapshot removed.
+        /// App put up a window of its own, most likely a question; snapshot removed.
+        case asked
+        /// App is still running and showed nothing new; snapshot removed.
         case aborted
         /// Capture failed, so the app was quit with no snapshot at all.
         case quitWithoutAnimation
@@ -61,6 +65,13 @@ public final class QuitCoordinator {
     private let timing: Timing
     private var isRunning = false
 
+    /// An app that has been asked to quit.
+    private struct Request {
+        let window: WindowInfo
+        /// All the windows it had at the time.
+        let known: Set<CGWindowID>
+    }
+
     /// Re-read before each quit, so attaching or rearranging displays is picked up.
     public var mainDisplayHeight: CGFloat
 
@@ -82,6 +93,7 @@ public final class QuitCoordinator {
 
     public func handleQuit(of window: WindowInfo) async -> Outcome {
         guard !isRunning else { return .ignored }
+        let pid = window.ownerPID
         isRunning = true
         defer { isRunning = false }
 
@@ -91,28 +103,42 @@ public final class QuitCoordinator {
         do {
             snapshot = try await capturer.capture(window)
         } catch {
-            _ = terminator.terminate(pid: window.ownerPID)
+            _ = terminator.terminate(pid: pid)
             return .quitWithoutAnimation
         }
 
+        let request = Request(
+            window: window,
+            known: Set(probe.visibleWindows(ofPID: pid).map(\.id)).union([window.id])
+        )
+
         // Cover the window before it can disappear, then ask the app to quit.
         overlay.show(snapshot, mainDisplayHeight: mainDisplayHeight)
-        _ = terminator.terminate(pid: window.ownerPID)
+        _ = terminator.terminate(pid: pid)
 
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timing.termination)
-        while probe.isRunning(pid: window.ownerPID) {
-            if clock.now >= deadline {
-                // Still alive: a save dialog. Take the snapshot straight down so the
-                // real window and its sheet are visible again.
+        while probe.isRunning(pid: pid) {
+            let asking = isAsking(request)
+            if asking || clock.now >= deadline {
+                // Take the snapshot straight down, so the real window and whatever it is
+                // asking are visible.
                 overlay.dismiss()
-                return .aborted
+                return asking ? .asked : .aborted
             }
             try? await Task.sleep(for: timing.poll)
         }
 
         overlay.foldAway()
         return .quit
+    }
+
+    /// Whether it has a window that was not there when it was asked to quit.
+    private func isAsking(_ request: Request) -> Bool {
+        // As a full-screen window closes, macOS puts a blank one in its place for a moment.
+        probe.visibleWindows(ofPID: request.window.ownerPID).contains {
+            !request.known.contains($0.id) && !probe.fillsADisplay($0)
+        }
     }
 }
 
