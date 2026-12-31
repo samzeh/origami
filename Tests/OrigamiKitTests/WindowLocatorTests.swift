@@ -127,4 +127,32 @@ struct WindowLocatorTests {
             try locator.frontmostWindow(ofPID: 100)
         }
     }
+
+    @Test("finds the window behind a full-screen toolbar", arguments: [85.0, 33.0])
+    func looksBehindToolbar(top: Double) throws {
+        let toolbar = CGRect(x: 0, y: 33, width: 1512, height: 52)
+        let locator = WindowLocator(listing: FakeWindowListing(windows: [
+            window(id: 1, bounds: toolbar),
+            window(id: 2, bounds: CGRect(x: 0, y: top, width: 1512, height: 982 - top)),
+        ]))
+
+        let found = try #require(try locator.frontmostWindow(ofPID: 100))
+        #expect(found.id == 2)
+        #expect(found.toolbar == .init(id: 1, bounds: toolbar))
+        // Over the window, it is in the window's own picture.
+        #expect((found.separateToolbar == nil) == (top == 33))
+        #expect(found.fullBounds == CGRect(x: 0, y: 33, width: 1512, height: 949))
+    }
+
+    @Test("a small window in front of a bigger one is not a toolbar")
+    func smallWindowIsNotAToolbar() throws {
+        let locator = WindowLocator(listing: FakeWindowListing(windows: [
+            window(id: 1, bounds: CGRect(x: 300, y: 33, width: 400, height: 100)),
+            window(id: 2, bounds: CGRect(x: 0, y: 33, width: 1512, height: 949)),
+        ]))
+
+        let found = try #require(try locator.frontmostWindow(ofPID: 100))
+        #expect(found.id == 1)
+        #expect(found.toolbar == nil)
+    }
 }

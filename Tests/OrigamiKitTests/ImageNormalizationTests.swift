@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 
 @testable import OrigamiKit
@@ -54,5 +55,31 @@ struct ImageNormalizationTests {
         let normalized = ScreenCaptureKitCapturer.normalized(paddedImage(width: 320, height: 240))
 
         #expect(normalized.colorSpace != nil)
+    }
+
+    @Test("joins a toolbar's picture on above its window's")
+    func joinsToolbar() throws {
+        func plain(_ gray: CGFloat, _ width: Int, _ height: Int) -> CGImage {
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            context.setFillColor(CGColor(srgbRed: gray, green: gray, blue: gray, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            return context.makeImage()!
+        }
+        let joined = try #require(ScreenCaptureKitCapturer.joined(
+            [
+                (plain(0, 20, 16), CGRect(x: 0, y: 35, width: 10, height: 8)),
+                (plain(1, 20, 4), CGRect(x: 0, y: 33, width: 10, height: 2)),
+            ],
+            in: CGRect(x: 0, y: 33, width: 10, height: 10), scale: 2
+        ))
+        #expect(joined.width == 20 && joined.height == 20)
+        let bytes = joined.dataProvider!.data! as Data
+        // Rows run from the top.
+        let rows = (0..<20).map { bytes[$0 * joined.bytesPerRow] }
+        #expect(rows == [UInt8](repeating: 255, count: 4) + [UInt8](repeating: 0, count: 16))
     }
 }

@@ -191,6 +191,8 @@ public final class QuitCoordinator {
         var lastSeen: ContinuousClock.Instant?
         // It may be moved while the question is up.
         var origin = snapshot.windowBounds.origin
+        // A toolbar above the window is in the picture too.
+        let above = window.bounds.minY - snapshot.windowBounds.minY
 
         /// Once the window has closed, its picture stands in for it until the app exits.
         var isCovered = false
@@ -228,7 +230,7 @@ public final class QuitCoordinator {
             let windows = probe.visibleWindows(ofPID: pid)
             let isFrontmost = probe.isFrontmost(pid: pid)
             if let seen = windows.first(where: { $0.id == window.id }) {
-                origin = seen.bounds.origin
+                origin = CGPoint(x: seen.bounds.minX, y: seen.bounds.minY - above)
                 lastSeen = now
             } else if isRecent, !isCovered, !isRunning, !probe.windowExists(window.id) {
                 cover()
