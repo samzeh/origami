@@ -49,11 +49,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setUpMenuBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(
-            systemSymbolName: "paperplane", accessibilityDescription: "Origami Close"
-        )
+        item.button?.image = menuBarIcon()
         item.menu = buildMenu()
         statusItem = item
+    }
+
+    /// The app's own icon, in color. It has a clear margin, so this draws it about 18 points wide.
+    private func menuBarIcon() -> NSImage? {
+        let icon = NSImage(named: NSImage.applicationIconName)?.copy() as? NSImage
+        icon?.size = NSSize(width: 22, height: 22)
+        icon?.accessibilityDescription = "Origami"
+        return icon
     }
 
     private func buildMenu() -> NSMenu {
@@ -86,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
 
         let quit = NSMenuItem(
-            title: "Quit Origami Close", action: #selector(quit), keyEquivalent: "q"
+            title: "Quit Origami", action: #selector(quit), keyEquivalent: "q"
         )
         quit.target = self
         menu.addItem(quit)

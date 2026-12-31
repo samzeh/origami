@@ -111,7 +111,7 @@ public final class SnapshotOverlay {
         snapshotView.cgImage = snapshot.image
         snapshotView.needsDisplay = true
 
-        // Show without activating Origami Close, which would move focus.
+        // Show without activating Origami, which would move focus.
         panel.orderFrontRegardless()
 
         // Recompute the shadow against the snapshot's alpha, so it follows the

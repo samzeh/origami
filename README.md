@@ -1,4 +1,4 @@
-<img src="Resources/icon.png" alt="Origami Close" width="140" align="left">
+<img src="Resources/icon.png" alt="Origami" width="140" align="left">
 
 <h3>Origami</h3>
 <p>Add some whimsy to ⌘Q by watching your windows fold up and fly away</p>
@@ -16,7 +16,7 @@
 <br clear="left">
 
 <p align="center">
-  <a href="https://github.com/samzeh/origami/releases/latest/download/OrigamiClose.dmg"><b>Download</b></a> ·
+  <a href="https://github.com/samzeh/origami/releases/latest/download/Origami.dmg"><b>Download</b></a> ·
   <a href="#how-it-works"><b>How it works</b></a> ·
   <a href="#faq"><b>FAQ</b></a>
 </p>
@@ -33,13 +33,13 @@ The paper is a picture of your actual window, so whatever was on screen ends up 
 
 **Requirements:** macOS 15 Sequoia or later, on an Apple Silicon or Intel Mac.
 
-### [Download for Mac](https://github.com/samzeh/origami/releases/latest/download/OrigamiClose.dmg)
+### [Download for Mac](https://github.com/samzeh/origami/releases/latest/download/Origami.dmg)
 
-1. Open the `.dmg` file, drag Origami Close to **Applications**, then open it.
+1. Open the `.dmg` file, drag Origami to **Applications**, then open it.
 2. Turn on both [permissions](#permissions).
-3. Quit Origami Close from its menu and open it again.
+3. Quit Origami from its menu and open it again.
 
-A paper plane appears in your menu bar. Press ⌘Q in any app to try it.
+The Origami icon appears in your menu bar. Press ⌘Q in any app to try it.
 
 ## Permissions
 
@@ -54,7 +54,7 @@ Pictures are only kept in memory while they fold. The app never saves them, and 
 
 ## How it works
 
-1. You press ⌘Q or choose Quit in the Dock, and Origami Close catches it first.
+1. You press ⌘Q or choose Quit in the Dock, and Origami catches it first.
 2. It takes a picture of the window and lays it exactly on top of the real one.
 3. It asks the app to quit, the same way ⌘Q normally would.
 4. Once the real window is gone, the picture folds up and flies away.
@@ -80,13 +80,13 @@ If something goes wrong along the way, such as the picture failing, the app stil
 ## FAQ
 
 **Will I lose unsaved work?**
-Origami Close never force quits anything. It sends apps a normal quit request, so they can still ask you to save.
+Origami never force quits anything. It sends apps a normal quit request, so they can still ask you to save.
 
 **Why didn't my window fold?**
 Check the menu bar icon first: it tells you if a permission is missing. Otherwise, only ⌘Q and **Quit** in the Dock fold windows. Quitting from the menu bar doesn't, and neither does an app with no window open on the current Space. Finder is always left alone.
 
 **I turned on the permissions and it still doesn't work.**
-Quit Origami Close and open it again. macOS only applies them when the app starts.
+Quit Origami and open it again. macOS only applies them when the app starts.
 
 ---
 
@@ -98,14 +98,14 @@ You need Xcode 16 or later.
 git clone https://github.com/samzeh/origami.git
 cd origami
 ./Scripts/make-app.sh release
-open "Origami Close.app"
+open "Origami.app"
 ```
 
 Without a code signing certificate, macOS treats every build as a new app, so the permissions stop working after you rebuild. Clear the old ones, then turn both on again:
 
 ```bash
-tccutil reset Accessibility com.samzehuang.OrigamiClose
-tccutil reset ScreenCapture com.samzehuang.OrigamiClose
+tccutil reset Accessibility com.samzehuang.Origami
+tccutil reset ScreenCapture com.samzehuang.Origami
 ```
 
 If you have a certificate, the build script uses it automatically.
@@ -114,7 +114,7 @@ If you have a certificate, the build script uses it automatically.
 
 | Folder | What's in it |
 |---|---|
-| `Sources/OrigamiClose` | The menu bar app. |
+| `Sources/Origami` | The menu bar app. |
 | `Sources/OrigamiKit` | Everything else: catching ⌘Q, taking the picture, the folding and the flying. |
 | `Sources/origami-capture` | A command-line tool for trying things out without quitting an app. |
 | `Tests` | The tests. |

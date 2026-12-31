@@ -14,7 +14,7 @@ let package = Package(
         .target(name: "OrigamiKit"),
 
         // The menu bar app: intercepts Cmd+Q and runs the swap.
-        .executableTarget(name: "OrigamiClose", dependencies: ["OrigamiKit"]),
+        .executableTarget(name: "Origami", dependencies: ["OrigamiKit"]),
 
         // A terminal harness: find the frontmost window, capture it, report timings.
         .executableTarget(name: "origami-capture", dependencies: ["OrigamiKit"]),

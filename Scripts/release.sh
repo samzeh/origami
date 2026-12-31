@@ -19,7 +19,7 @@ fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROFILE="${NOTARY_PROFILE:-origami}"
-DMG="$ROOT/dist/OrigamiClose.dmg"
+DMG="$ROOT/dist/Origami.dmg"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
@@ -40,14 +40,14 @@ else
     fi
 fi
 
-APP_PATH="$STAGE/Origami Close.app" VERSION="$VERSION" ARCHS="arm64 x86_64" \
+APP_PATH="$STAGE/Origami.app" VERSION="$VERSION" ARCHS="arm64 x86_64" \
     CODESIGN_IDENTITY="$IDENTITY" "$ROOT/Scripts/make-app.sh" release
-codesign --verify --strict "$STAGE/Origami Close.app"
+codesign --verify --strict "$STAGE/Origami.app"
 
 # People drag the app onto the shortcut beside it.
 ln -s /Applications "$STAGE/Applications"
 mkdir -p "$ROOT/dist"
-hdiutil create -volname "Origami Close" -srcfolder "$STAGE" -format UDZO -ov -quiet "$DMG"
+hdiutil create -volname "Origami" -srcfolder "$STAGE" -format UDZO -ov -quiet "$DMG"
 
 if [ "$MODE" = "--unsigned" ]; then
     echo "Unsigned test build, not for sharing: $DMG"

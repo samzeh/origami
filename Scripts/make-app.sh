@@ -1,25 +1,25 @@
 #!/bin/bash
-# Wraps the OrigamiClose binary into a real .app bundle. macOS grants Accessibility
+# Wraps the Origami binary into a real .app bundle. macOS grants Accessibility
 # per bundled app identity, so the event tap needs this rather than a bare binary.
 set -euo pipefail
 
 CONFIG="${1:-debug}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # release.sh sets these; on their own they give a quick build for this Mac.
-APP="${APP_PATH:-$ROOT/Origami Close.app}"
+APP="${APP_PATH:-$ROOT/Origami.app}"
 VERSION="${VERSION:-0.1}"
 ARCHS="${ARCHS:-$(uname -m)}"
-BUNDLE_ID="com.samzehuang.OrigamiClose"
+BUNDLE_ID="com.samzehuang.Origami"
 
 cd "$ROOT"
-BUILD=(swift build -c "$CONFIG" --product OrigamiClose)
+BUILD=(swift build -c "$CONFIG" --product Origami)
 for arch in $ARCHS; do BUILD+=(--arch "$arch"); done
 "${BUILD[@]}"
-BINARY="$("${BUILD[@]}" --show-bin-path)/OrigamiClose"
+BINARY="$("${BUILD[@]}" --show-bin-path)/Origami"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BINARY" "$APP/Contents/MacOS/OrigamiClose"
+cp "$BINARY" "$APP/Contents/MacOS/Origami"
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -27,10 +27,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleExecutable</key><string>OrigamiClose</string>
+    <key>CFBundleExecutable</key><string>Origami</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-    <key>CFBundleName</key><string>Origami Close</string>
+    <key>CFBundleName</key><string>Origami</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundleVersion</key><string>$VERSION</string>
