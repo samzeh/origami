@@ -44,10 +44,16 @@ APP_PATH="$STAGE/Origami.app" VERSION="$VERSION" ARCHS="arm64 x86_64" \
     CODESIGN_IDENTITY="$IDENTITY" "$ROOT/Scripts/make-app.sh" release
 codesign --verify --strict "$STAGE/Origami.app"
 
-# People drag the app onto the shortcut beside it.
-ln -s /Applications "$STAGE/Applications"
+# People drag the app onto the folder in the background picture, which has an alias over it.
+swift "$ROOT/Scripts/dmg-folder.swift" "$STAGE"
+
+# How the window looks when it opens. Finder keeps that in .DS_Store: the background, the size
+# and where the icons go. It finds the background by the names used here, the disk's included.
+mkdir "$STAGE/.background"
+cp "$ROOT/Resources/dmg/background.tiff" "$STAGE/.background/background.tiff"
+cp "$ROOT/Resources/dmg/layout.DS_Store" "$STAGE/.DS_Store"
 mkdir -p "$ROOT/dist"
-hdiutil create -volname "Origami" -srcfolder "$STAGE" -format UDZO -ov -quiet "$DMG"
+hdiutil create -volname "Install Origami" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov -quiet "$DMG"
 
 if [ "$MODE" = "--unsigned" ]; then
     echo "Unsigned test build, not for sharing: $DMG"
