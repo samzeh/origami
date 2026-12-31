@@ -1,4 +1,4 @@
-<img src="Resources/icon.png" alt="Origami Close" width="220" align="left">
+<img src="Resources/icon.png" alt="Origami Close" width="100" align="left">
 
 <br>
 
