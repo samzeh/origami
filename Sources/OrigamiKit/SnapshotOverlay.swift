@@ -206,6 +206,8 @@ public final class SnapshotOverlay {
         let foldPanel = Self.makeFoldPanel(frame: screen.frame, scene: scene)
         let speed = scene.duration / max(0.01, duration ?? scene.duration)
         foldPanel.orderFrontRegardless()
+        // It plays over whatever the user does next, even swiping to another Space.
+        Spaces.shared.holdStill(foldPanel)
         scene.play(speed: speed, on: NSScreen.screens.first { $0.frame == screen.frame })
         CATransaction.flush()
 
