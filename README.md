@@ -1,6 +1,4 @@
-<img src="Resources/icon.png" alt="Origami Close" width="100" align="left">
-
-<br>
+<img src="Resources/icon.png" alt="Origami Close" width="140" align="left">
 
 <h3>Origami</h3>
 <p>Add some whimsy to ⌘Q by watching your windows fold up and fly away</p>
