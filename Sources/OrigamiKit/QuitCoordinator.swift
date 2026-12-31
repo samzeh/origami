@@ -45,7 +45,7 @@ public protocol OverlayPresenting: AnyObject {
 public final class QuitCoordinator {
 
     public enum Outcome: Equatable, Sendable {
-        /// App died; the snapshot folded away.
+        /// App died, or closed its window and is finishing up unseen; the snapshot folded away.
         case quit
         /// App put up a window of its own, most likely a question; snapshot removed.
         case asked
@@ -60,6 +60,9 @@ public final class QuitCoordinator {
     public struct Timing: Sendable {
         /// How long to wait for the app to exit before giving the window back.
         public var termination = Duration.milliseconds(1500)
+        /// How long its window must have been closed to fold without waiting for the app to exit.
+        /// Some, like Messages, take many seconds to finish up afterwards.
+        public var closed = Duration.milliseconds(100)
         /// How long after a question goes away the app may take to exit. Longer than that and
         /// the answer was Cancel.
         public var answer = Duration.seconds(5)
@@ -121,8 +124,12 @@ public final class QuitCoordinator {
         guard !isRunning else { return .ignored }
         let pid = window.ownerPID
         if let follow = follows[pid] {
-            // Its question is still on screen: do not cover that up again.
-            if isAsking(follow.request) { return .ignored }
+            // Its question is still on screen: do not cover that up again. The app still gets
+            // to hear about it, as it would without us.
+            if isAsking(follow.request) {
+                _ = terminator.terminate(pid: pid)
+                return .ignored
+            }
             follow.task.cancel()
             follows[pid] = nil
         }
@@ -154,9 +161,12 @@ public final class QuitCoordinator {
 
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timing.termination)
+        var closedAt: ContinuousClock.Instant?
         while probe.isRunning(pid: pid) {
             let asking = isAsking(request)
-            if asking || clock.now >= deadline {
+            closedAt = probe.windowExists(window.id) ? nil : closedAt ?? clock.now
+            if !asking, let closedAt, clock.now >= closedAt.advanced(by: timing.closed) { break }
+            if asking || (closedAt == nil && clock.now >= deadline) {
                 // Take the snapshot straight down, so the real window and whatever it is
                 // asking are visible.
                 overlay.dismiss()

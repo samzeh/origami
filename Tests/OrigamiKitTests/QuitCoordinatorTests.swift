@@ -134,6 +134,7 @@ private func makeCoordinator(
     overlay.probe = probe
     var timing = QuitCoordinator.Timing()
     timing.sliding = .milliseconds(200)
+    timing.closed = .milliseconds(20)
     timing.termination = .milliseconds(60)
     timing.answer = .milliseconds(800)
     timing.closing = .milliseconds(300)
@@ -220,6 +221,30 @@ struct QuitCoordinatorTests {
         #expect(overlay.wasFullScreen)
         #expect(overlay.spaceChangesAtFold == 1)
         #expect(overlay.shownAt.last?.origin == .zero)
+    }
+
+    @Test("folds once the window has closed, though the app takes its time to exit")
+    func foldsBeforeSlowExit() async {
+        let recorder = Recorder()
+        let (coordinator, _) = makeCoordinator(recorder: recorder, script: [
+            .init(), .init(windows: [], closed: true),
+        ])
+
+        let outcome = await coordinator.handleQuit(of: makeWindow())
+
+        #expect(outcome == .quit)
+        #expect(recorder.events == ["capture", "show", "terminate", "foldAway"])
+    }
+
+    @Test("a window that is only hidden does not fold while its app is running")
+    func hiddenWindowDoesNotFold() async {
+        let recorder = Recorder()
+        let (coordinator, _) = makeCoordinator(recorder: recorder, script: [
+            .init(), .init(windows: []),
+        ])
+
+        #expect(await coordinator.handleQuit(of: makeWindow()) == .aborted)
+        #expect(recorder.events.contains("foldAway") == false)
     }
 
     @Test("dismisses the overlay when the app refuses to quit")
@@ -355,7 +380,8 @@ struct QuitCoordinatorTests {
         #expect(await coordinator.handleQuit(of: makeWindow()) == .asked)
         try? await Task.sleep(for: .milliseconds(20))
         #expect(await coordinator.handleQuit(of: makeWindow()) == .ignored)
-        #expect(recorder.events.last == "dismiss")
+        // The app hears about it all the same.
+        #expect(recorder.events.suffix(2) == ["dismiss", "terminate"])
         #expect(await coordinator.handleQuit(of: makeWindow(pid: 7)) == .quit)
         #expect(recorder.events.last == "foldAway")
     }
