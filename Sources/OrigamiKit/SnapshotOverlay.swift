@@ -198,9 +198,9 @@ public final class SnapshotOverlay {
         return panel
     }
 
-    /// Fades the overlay out without folding: still how a quit ends, and what happens when
-    /// there is no usable GPU. Uses a run-loop timer because an accessory app's window
-    /// animator never fires.
+    /// Fades the overlay out without folding, for when Reduce Motion is on or there is no
+    /// usable GPU. Uses a run-loop timer because an accessory app's window animator
+    /// never fires.
     public func fadeOut(duration: TimeInterval, completion: @escaping @Sendable () -> Void) {
         cancelEnding()
 
@@ -234,7 +234,11 @@ extension SnapshotOverlay: OverlayPresenting {
         show(snapshot, mainDisplayHeight: mainDisplayHeight, tinted: debugTint)
     }
 
-    public func fadeOut(duration: TimeInterval) {
-        fadeOut(duration: duration) {}
+    public func foldAway() {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            fadeOut(duration: Self.fadeDuration) {}
+        } else {
+            foldAway(duration: nil)
+        }
     }
 }

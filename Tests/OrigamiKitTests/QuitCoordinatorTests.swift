@@ -54,7 +54,7 @@ private final class FakeOverlay: OverlayPresenting {
     let recorder: Recorder
     init(recorder: Recorder) { self.recorder = recorder }
     func show(_ snapshot: WindowSnapshot, mainDisplayHeight: CGFloat) { recorder.record("show") }
-    func fadeOut(duration: TimeInterval) { recorder.record("fadeOut") }
+    func foldAway() { recorder.record("foldAway") }
     func dismiss() { recorder.record("dismiss") }
 }
 
@@ -103,15 +103,15 @@ struct QuitCoordinatorTests {
         #expect(show! < terminate!)
     }
 
-    @Test("fades the overlay out once the app has actually died")
-    func fadesOutWhenAppDies() async {
+    @Test("folds the overlay away once the app has actually died")
+    func foldsAwayWhenAppDies() async {
         let recorder = Recorder()
         let (coordinator, _) = makeCoordinator(recorder: recorder, processDies: true)
 
         let outcome = await coordinator.handleQuit(of: makeWindow())
 
         #expect(outcome == .quit)
-        #expect(recorder.events.contains("fadeOut"))
+        #expect(recorder.events.contains("foldAway"))
         #expect(recorder.events.contains("dismiss") == false)
     }
 
@@ -126,7 +126,7 @@ struct QuitCoordinatorTests {
 
         #expect(outcome == .aborted)
         #expect(recorder.events.contains("dismiss"))
-        #expect(recorder.events.contains("fadeOut") == false)
+        #expect(recorder.events.contains("foldAway") == false)
     }
 
     @Test("still quits the app when the capture fails")

@@ -19,10 +19,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isEnabled = true
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // On while the fold does not exist yet, so the swap is visible. Turn it off
-        // from the menu once you trust it.
-        overlay.debugTint = true
-
         coordinator = QuitCoordinator(
             capturer: ScreenCaptureKitCapturer(),
             terminator: RunningApplicationTerminator(),
@@ -30,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             overlay: overlay,
             mainDisplayHeight: SystemScreens.mainDisplayHeight()
         )
+        ClosingScenes.prepare()
         setUpMenuBar()
         requestScreenRecordingIfNeeded()
         startTap()

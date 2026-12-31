@@ -6,7 +6,7 @@ import OrigamiKit
 import UniformTypeIdentifiers
 
 // Terminal harness for the capture + overlay layer. Modes: [countdown] [repeats],
-// --app <name>, --window <id>, --list. Flags: --overlay [s], --tint, --reveal.
+// --app <name>, --window <id>, --list. Flags: --overlay [s], --fold [s], --tint, --reveal.
 
 // MARK: - Formatting
 
@@ -57,15 +57,15 @@ arguments.removeAll { $0 == "--reveal" }
 let tinted = arguments.contains("--tint")
 arguments.removeAll { $0 == "--tint" }
 
-// --fold [seconds]: spike the paper fold instead of a plain overlay.
-var foldHold: Double? = nil
+// --fold [seconds]: play the closing animation, stretched to this long if given.
+var playsFold = false
+var foldSeconds: Double? = nil
 if let index = arguments.firstIndex(of: "--fold") {
+    playsFold = true
     arguments.remove(at: index)
     if index < arguments.count, let seconds = Double(arguments[index]) {
-        foldHold = seconds
+        foldSeconds = seconds
         arguments.remove(at: index)
-    } else {
-        foldHold = 6
     }
 }
 
@@ -297,15 +297,13 @@ if reveal {
 
 // MARK: - Overlay
 
-if let foldHold {
-    let panel = await MainActor.run {
-        FoldSpike.run(snapshot: snapshot, mainDisplayHeight: mainHeight, duration: 1.2)
-    }
+if playsFold {
     print("")
-    print("FOLD SPIKE  (\(String(format: "%.0f", foldHold))s) — right half folds onto the left")
-    Timer.scheduledTimer(withTimeInterval: foldHold, repeats: false) { _ in
-        MainActor.assumeIsolated { panel.orderOut(nil) }
-        exit(0)
+    print("FOLD — the same animation Cmd+Q plays; the real window stays underneath")
+    await MainActor.run {
+        let overlay = SnapshotOverlay()
+        overlay.show(snapshot, mainDisplayHeight: mainHeight)
+        overlay.foldAway(duration: foldSeconds) { exit(0) }
     }
     application.run()
 }

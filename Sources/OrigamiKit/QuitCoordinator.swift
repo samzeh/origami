@@ -18,7 +18,8 @@ public protocol ProcessWatching: Sendable {
 @MainActor
 public protocol OverlayPresenting: AnyObject {
     func show(_ snapshot: WindowSnapshot, mainDisplayHeight: CGFloat)
-    func fadeOut(duration: TimeInterval)
+    /// Plays the ending, then takes the overlay down.
+    func foldAway()
     func dismiss()
 }
 
@@ -28,7 +29,7 @@ public protocol OverlayPresenting: AnyObject {
 public final class QuitCoordinator {
 
     public enum Outcome: Equatable, Sendable {
-        /// App died; the snapshot animated away.
+        /// App died; the snapshot folded away.
         case quit
         /// App is still running (a save dialog, most likely); snapshot removed.
         case aborted
@@ -40,7 +41,6 @@ public final class QuitCoordinator {
 
     /// How long to wait for the app to exit before assuming it put up a dialog.
     public static let terminationTimeout = Duration.milliseconds(1500)
-    public static let fadeDuration: TimeInterval = 0.35
 
     private let capturer: any WindowCapturing
     private let terminator: any AppTerminating
@@ -96,7 +96,7 @@ public final class QuitCoordinator {
             return .aborted
         }
 
-        overlay.fadeOut(duration: Self.fadeDuration)
+        overlay.foldAway()
         return .quit
     }
 }
