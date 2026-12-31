@@ -42,6 +42,15 @@ struct PlaneGeometryTests {
         #expect(PlaneGeometry.panels.filter { $0.fold == nil }.count == 1)
     }
 
+    @Test("wide and tall windows become planes; squarish ones do not")
+    func onlyLongWindows() {
+        #expect(ClosingScenes.becomesPlane(CGSize(width: 1465, height: 960)))
+        #expect(ClosingScenes.becomesPlane(CGSize(width: 230, height: 408)))
+        #expect(!ClosingScenes.becomesPlane(CGSize(width: 800, height: 1000)))
+        #expect(!ClosingScenes.becomesPlane(CGSize(width: 0, height: 100)))
+        #expect(!ClosingScenes.becomesPlane(CGSize(width: 1000, height: 1000)))
+    }
+
     @Test("the page starts flat, exactly where the window was")
     func startsInPlace() {
         let window = CGRect(x: 100, y: 80, width: 1000, height: 600)
@@ -190,7 +199,9 @@ struct PlaneGeometryTests {
     func offscreenWindows(window: CGRect) {
         let canvas = CGSize(width: 1512, height: 982)
         for seed in 0..<40 as Range<UInt64> {
-            let paper = PlaneTimeline(windowFrame: window, canvasSize: canvas, seed: seed)
+            let paper: any FoldingPaper = ClosingScenes.becomesPlane(window.size)
+                ? PlaneTimeline(windowFrame: window, canvasSize: canvas, seed: seed)
+                : CraneTimeline(windowFrame: window, canvasSize: canvas, seed: seed)
             for part in 0...20 {
                 let panels = paper.panels(at: paper.time(afterPlaying: paper.playingTime * Double(part) / 20))
                 #expect(panels.allSatisfy { $0.transform.determinant.isFinite })

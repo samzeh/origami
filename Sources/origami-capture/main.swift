@@ -230,7 +230,7 @@ print("  CG bounds         \(short(target.bounds))   (origin top-left)")
 print("  AppKit frame      \(short(appKitFrame))   (origin bottom-left)")
 print("  backing scale     \(scale)x")
 print("  aspect ratio      \(String(format: "%.2f", aspect))")
-print("  shape by PRD      \(aspect > 1.3 ? "airplane" : "crane")")
+print("  shape by PRD      \(ClosingScenes.becomesPlane(target.bounds.size) ? "airplane" : "crane")")
 
 if !lookupSamples.isEmpty {
     print("")

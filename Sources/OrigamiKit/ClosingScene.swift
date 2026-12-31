@@ -16,6 +16,14 @@ public protocol ClosingScene {
 }
 
 public enum ClosingScenes {
+    /// Windows this much longer one way than the other become a plane; squarer ones a crane.
+    public static let planeAspect: CGFloat = 1.3
+
+    public static func becomesPlane(_ size: CGSize) -> Bool {
+        min(size.width, size.height) > 0
+            && max(size.width, size.height) / min(size.width, size.height) > planeAspect
+    }
+
     /// Compiles the shaders ahead of time, so the first quit does not wait.
     @MainActor
     public static func prepare() { _ = PaperRenderer.gpu }
@@ -27,7 +35,9 @@ public enum ClosingScenes {
     public static func scene(
         image: CGImage, windowFrame: CGRect, canvasSize: CGSize
     ) -> (any ClosingScene)? {
-        let paper = PlaneTimeline(windowFrame: windowFrame, canvasSize: canvasSize)
+        let paper: any FoldingPaper = becomesPlane(windowFrame.size)
+            ? PlaneTimeline(windowFrame: windowFrame, canvasSize: canvasSize)
+            : CraneTimeline(windowFrame: windowFrame, canvasSize: canvasSize)
         return PaperScene(
             image: image, paper: paper, windowFrame: windowFrame, canvasSize: canvasSize
         )
