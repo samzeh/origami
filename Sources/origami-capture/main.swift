@@ -6,7 +6,7 @@ import OrigamiKit
 import UniformTypeIdentifiers
 
 // Terminal harness for the capture + overlay layer. Modes: [countdown] [repeats],
-// --app <name>, --window <id>, --list. Flags: --overlay [s], --fold [s], --tint, --reveal.
+// --app <name>, --window <id>, --list. Flags: --overlay [s], --fold [s], --reveal.
 
 // MARK: - Formatting
 
@@ -53,9 +53,6 @@ enum Mode {
 var arguments = Array(CommandLine.arguments.dropFirst())
 let reveal = arguments.contains("--reveal")
 arguments.removeAll { $0 == "--reveal" }
-
-let tinted = arguments.contains("--tint")
-arguments.removeAll { $0 == "--tint" }
 
 // --fold [seconds]: play the closing animation, stretched to this long if given.
 var playsFold = false
@@ -319,16 +316,13 @@ guard let hold = overlayHold else {
 
 let overlay = await MainActor.run { () -> SnapshotOverlay in
     let overlay = SnapshotOverlay()
-    overlay.show(snapshot, mainDisplayHeight: mainHeight, tinted: tinted)
+    overlay.show(snapshot, mainDisplayHeight: mainHeight)
     return overlay
 }
 
 print("")
 print("OVERLAY IS UP  (\(String(format: "%.0f", hold))s)")
 print("  What you are looking at over \(appName) is a picture of it.")
-if tinted {
-    print("  The red wash confirms you are seeing the snapshot, not the window.")
-}
 print("  Try to drag the window — nothing moves; the panel swallows the mouse.")
 
 // A run-loop timer rather than a bare sleep: the panel needs the run loop serviced

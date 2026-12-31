@@ -141,19 +141,6 @@ struct SnapshotOverlayTests {
         #expect(overlay.isVisible == false)
     }
 
-    @Test("tints the snapshot only when asked, for proving which layer you see")
-    func tintsOnlyWhenAsked() {
-        // A debug affordance: with the overlay pixel-identical to the window, you
-        // otherwise cannot tell whether the swap happened at all.
-        let plain = SnapshotOverlay()
-        plain.show(makeSnapshot(), mainDisplayHeight: 1080)
-        #expect(plain.tintView.isHidden == true)
-
-        let tinted = SnapshotOverlay()
-        tinted.show(makeSnapshot(), mainDisplayHeight: 1080, tinted: true)
-        #expect(tinted.tintView.isHidden == false)
-    }
-
     @Test("a new snapshot is not taken down by the previous one's fade")
     func newSnapshotSurvivesOldFade() async throws {
         let overlay = SnapshotOverlay()

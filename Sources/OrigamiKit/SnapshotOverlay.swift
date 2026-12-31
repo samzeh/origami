@@ -27,8 +27,6 @@ public final class SnapshotOverlay {
 
     public let panel: NSPanel
     private let snapshotView: SnapshotView
-    /// A faint wash used only for debugging
-    public let tintView: NSView
 
     /// The size, in points, at which the snapshot is currently drawn.
     public var snapshotSize: CGSize { snapshotView.frame.size }
@@ -82,15 +80,8 @@ public final class SnapshotOverlay {
         // The snapshot, drawn into its own bounds with Core Graphics.
         snapshotView = SnapshotView(frame: .zero)
 
-        // Debug wash, layered over the snapshot.
-        tintView = NSView(frame: .zero)
-        tintView.wantsLayer = true
-        tintView.layer?.backgroundColor = CGColor(red: 1, green: 0, blue: 0, alpha: 0.18)
-        tintView.isHidden = true
-
         let hostView = NSView(frame: .zero)
         hostView.addSubview(snapshotView)
-        hostView.addSubview(tintView)
         panel.contentView = hostView
     }
 
@@ -99,7 +90,6 @@ public final class SnapshotOverlay {
     public func show(
         _ snapshot: WindowSnapshot,
         mainDisplayHeight: CGFloat,
-        tinted: Bool = false,
         fullScreen: Bool = false,
         screens: [ScreenGeometry] = SystemScreens.current()
     ) {
@@ -117,12 +107,9 @@ public final class SnapshotOverlay {
         panel.setFrame(frame, display: false)
         panel.contentView?.frame = bounds
         snapshotView.frame = bounds
-        tintView.frame = bounds
 
         snapshotView.cgImage = snapshot.image
         snapshotView.needsDisplay = true
-
-        tintView.isHidden = !tinted
 
         // Show without activating Origami Close, which would move focus.
         panel.orderFrontRegardless()
@@ -279,8 +266,10 @@ public final class SnapshotOverlay {
 
 extension SnapshotOverlay: OverlayPresenting {
     public func show(_ snapshot: WindowSnapshot, mainDisplayHeight: CGFloat, fullScreen: Bool) {
+        // Naming the screens picks the other `show`; without them this would call itself.
         show(
-            snapshot, mainDisplayHeight: mainDisplayHeight, tinted: false, fullScreen: fullScreen
+            snapshot, mainDisplayHeight: mainDisplayHeight, fullScreen: fullScreen,
+            screens: SystemScreens.current()
         )
     }
 
