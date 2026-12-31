@@ -53,12 +53,15 @@ public enum Geometry {
     /// The backing scale of whichever display holds most of the window. Falls back
     /// to the first display when it overlaps none, and to 1 when there are none.
     public static func backingScale(for frame: CGRect, screens: [ScreenGeometry]) -> CGFloat {
-        guard let fallback = screens.first else { return 1 }
+        screen(for: frame, screens: screens)?.backingScale ?? 1
+    }
 
+    /// Whichever display holds most of the window, or the first display when it
+    /// overlaps none.
+    public static func screen(for frame: CGRect, screens: [ScreenGeometry]) -> ScreenGeometry? {
         let best = screens.max { overlapArea(frame, $0.frame) < overlapArea(frame, $1.frame) }
-
-        guard let best, overlapArea(frame, best.frame) > 0 else { return fallback.backingScale }
-        return best.backingScale
+        guard let best, overlapArea(frame, best.frame) > 0 else { return screens.first }
+        return best
     }
 
     /// Point dimensions converted to whole pixels, rounding up so fractional-point
