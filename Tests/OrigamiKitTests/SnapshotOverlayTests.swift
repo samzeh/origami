@@ -153,4 +153,35 @@ struct SnapshotOverlayTests {
         tinted.show(makeSnapshot(), mainDisplayHeight: 1080, tinted: true)
         #expect(tinted.tintView.isHidden == false)
     }
+
+    @Test("a new snapshot is not taken down by the previous one's fade")
+    func newSnapshotSurvivesOldFade() async throws {
+        let overlay = SnapshotOverlay()
+        overlay.show(makeSnapshot(), mainDisplayHeight: 1080)
+        overlay.fadeOut(duration: 0.05) {}
+
+        overlay.show(makeSnapshot(), mainDisplayHeight: 1080)
+        try await Task.sleep(for: .milliseconds(200))
+
+        #expect(overlay.isVisible == true)
+        #expect(overlay.panel.alphaValue == 1)
+        overlay.dismiss()
+    }
+
+    @Test("folding takes the snapshot down and reports when it finishes")
+    func foldFinishes() async {
+        let overlay = SnapshotOverlay()
+        overlay.show(makeSnapshot(), mainDisplayHeight: 1080)
+
+        await withCheckedContinuation { done in
+            overlay.foldAway(
+                duration: 0.05,
+                screens: [ScreenGeometry(
+                    frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), backingScale: 2
+                )]
+            ) { done.resume() }
+        }
+
+        #expect(overlay.isVisible == false)
+    }
 }
