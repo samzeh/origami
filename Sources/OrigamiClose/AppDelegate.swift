@@ -70,13 +70,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggle.state = isEnabled ? .on : .off
         menu.addItem(toggle)
 
-        let tint = NSMenuItem(
-            title: "Tint snapshot red (debug)", action: #selector(toggleTint), keyEquivalent: ""
-        )
-        tint.target = self
-        tint.state = overlay.debugTint ? .on : .off
-        menu.addItem(tint)
-
         menu.addItem(.separator())
 
         if !HotkeyTap.isTrusted {
@@ -117,11 +110,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleEnabled() {
         isEnabled.toggle()
-        refreshMenu()
-    }
-
-    @objc private func toggleTint() {
-        overlay.debugTint.toggle()
         refreshMenu()
     }
 

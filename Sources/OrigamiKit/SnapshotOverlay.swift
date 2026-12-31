@@ -39,9 +39,6 @@ public final class SnapshotOverlay {
     /// on black, over the whole display.
     private lazy var fullScreenCover = Self.makeFullScreenCover()
 
-    /// Wash the snapshot red when shown, so the swap is visible while developing.
-    public var debugTint = false
-
     /// Drives whichever ending is playing. Cancelled by the next `show`, so an old
     /// ending can never take down a new snapshot.
     private var endingTimer: Timer?
@@ -283,7 +280,7 @@ public final class SnapshotOverlay {
 extension SnapshotOverlay: OverlayPresenting {
     public func show(_ snapshot: WindowSnapshot, mainDisplayHeight: CGFloat, fullScreen: Bool) {
         show(
-            snapshot, mainDisplayHeight: mainDisplayHeight, tinted: debugTint, fullScreen: fullScreen
+            snapshot, mainDisplayHeight: mainDisplayHeight, tinted: false, fullScreen: fullScreen
         )
     }
 
