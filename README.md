@@ -15,6 +15,8 @@
 
 <br clear="left">
 
+---
+
 <p align="center">
   <a href="https://github.com/samzeh/origami/releases/latest/download/Origami.dmg"><b>Download</b></a> ·
   <a href="#how-it-works"><b>How it works</b></a> ·
