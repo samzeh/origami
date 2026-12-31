@@ -32,12 +32,10 @@ public enum FrontmostApplication {
 
     public struct Identity: Equatable, Sendable {
         public let pid: pid_t
-        public let name: String
         public let bundleIdentifier: String?
 
-        public init(pid: pid_t, name: String, bundleIdentifier: String?) {
+        public init(pid: pid_t, bundleIdentifier: String?) {
             self.pid = pid
-            self.name = name
             self.bundleIdentifier = bundleIdentifier
         }
     }
@@ -46,7 +44,6 @@ public enum FrontmostApplication {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         return Identity(
             pid: app.processIdentifier,
-            name: app.localizedName ?? "(unnamed)",
             bundleIdentifier: app.bundleIdentifier
         )
     }

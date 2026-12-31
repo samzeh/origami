@@ -26,9 +26,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             overlay: overlay,
             mainDisplayHeight: SystemScreens.mainDisplayHeight()
         )
-        coordinator?.onFollowEnded = { [weak self] pid, folded in
-            self?.log("  pid \(pid): \(folded ? "quit after answering; folded" : "stopped following")")
-        }
         ClosingScenes.prepare()
         setUpMenuBar()
         requestScreenRecordingIfNeeded()
@@ -38,10 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Capture needs Screen Recording, which is a different grant from Accessibility.
     /// Without it the snapshot fails and the app just quits with no animation.
     private func requestScreenRecordingIfNeeded() {
-        let granted = CGPreflightScreenCaptureAccess()
-        log("screen recording granted: \(granted)")
-        guard !granted else { return }
-        log("requesting screen recording; a restart is needed after granting it")
+        guard !CGPreflightScreenCaptureAccess() else { return }
+        // It only takes effect once the app has been restarted.
         CGRequestScreenCaptureAccess()
     }
 
@@ -127,23 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - The tap
 
-    /// Appends to a file, which is readable regardless of how the app was launched.
-    /// Unified logging does not reliably capture a Finder-launched accessory app.
-    private func log(_ message: String) {
-        let line = "\(Date().formatted(date: .omitted, time: .standard))  \(message)\n"
-        FileHandle.standardError.write(Data(line.utf8))
-        let url = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("origami.log")
-        if let handle = try? FileHandle(forWritingTo: url) {
-            handle.seekToEndOfFile()
-            try? handle.write(contentsOf: Data(line.utf8))
-            try? handle.close()
-        } else {
-            try? Data(line.utf8).write(to: url)
-        }
-    }
-
     private func startTap() {
-        log("accessibility trusted: \(HotkeyTap.isTrusted)")
         let tap = HotkeyTap(
             decide: { [weak self] in self?.windowToFold() },
             handler: { [weak self] window in self?.beginQuit(of: window) }
@@ -151,10 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             try tap.start()
             self.tap = tap
-            log("event tap started; watching for Cmd+Q")
         } catch {
             // Without the tap we simply never intercept; Cmd+Q behaves normally.
-            log("event tap unavailable: \(error)")
         }
         refreshMenu()
     }
@@ -162,30 +139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The cheap synchronous check that runs inside the tap callback. Returning nil
     /// lets the keystroke through untouched.
     private func windowToFold() -> WindowInfo? {
-        log("saw Cmd+Q")
-        guard isEnabled else {
-            log("  passing through: folding is switched off")
-            return nil
-        }
-        guard let app = FrontmostApplication.current() else {
-            log("  passing through: no frontmost application")
-            return nil
-        }
-        guard !isExcluded(app) else {
-            log("  passing through: \(app.name) is excluded")
-            return nil
-        }
-        do {
-            guard let window = try locator.frontmostWindow(ofPID: app.pid) else {
-                log("  passing through: \(app.name) has no normal window on this Space")
-                return nil
-            }
-            log("  intercepting \(app.name), window \(window.id) \(window.bounds)")
-            return window
-        } catch {
-            log("  passing through: window lookup failed (\(error))")
-            return nil
-        }
+        guard isEnabled, let app = FrontmostApplication.current(), !isExcluded(app) else { return nil }
+        return try? locator.frontmostWindow(ofPID: app.pid)
     }
 
     private func isExcluded(_ app: FrontmostApplication.Identity) -> Bool {
@@ -195,12 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func beginQuit(of window: WindowInfo) {
-        log("intercepted Cmd+Q for pid \(window.ownerPID), window \(window.id)")
         guard let coordinator else { return }
         coordinator.mainDisplayHeight = SystemScreens.mainDisplayHeight()
-        Task {
-            let outcome = await coordinator.handleQuit(of: window)
-            log("  outcome: \(outcome)")
-        }
+        Task { _ = await coordinator.handleQuit(of: window) }
     }
 }
