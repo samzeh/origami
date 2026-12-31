@@ -35,6 +35,10 @@ public final class SnapshotOverlay {
 
     public var isVisible: Bool { panel.isVisible }
 
+    /// Hides the slide back to the desktop when a full-screen window closes: the same picture,
+    /// on black, over the whole display.
+    private lazy var fullScreenCover = Self.makeFullScreenCover()
+
     /// Wash the snapshot red when shown, so the swap is visible while developing.
     public var debugTint = false
 
@@ -98,7 +102,9 @@ public final class SnapshotOverlay {
     public func show(
         _ snapshot: WindowSnapshot,
         mainDisplayHeight: CGFloat,
-        tinted: Bool = false
+        tinted: Bool = false,
+        fullScreen: Bool = false,
+        screens: [ScreenGeometry] = SystemScreens.current()
     ) {
         cancelEnding()
 
@@ -127,6 +133,47 @@ public final class SnapshotOverlay {
         // Recompute the shadow against the snapshot's alpha, so it follows the
         // window's rounded corners rather than a bare rectangle.
         panel.invalidateShadow()
+
+        if fullScreen, let screen = Geometry.screen(for: frame, screens: screens) {
+            let (cover, picture) = fullScreenCover
+            cover.setFrame(screen.frame, display: false)
+            picture.frame = frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+            picture.cgImage = snapshot.image
+            picture.needsDisplay = true
+            cover.orderFrontRegardless()
+            Spaces.shared.holdStill(cover)
+            isFullScreenCovered = true
+        } else {
+            hideFullScreenCover()
+        }
+    }
+
+    private var isFullScreenCovered = false
+
+    private func hideFullScreenCover() {
+        guard isFullScreenCovered else { return }
+        fullScreenCover.panel.orderOut(nil)
+        isFullScreenCovered = false
+    }
+
+    private static func makeFullScreenCover() -> (panel: NSPanel, picture: SnapshotView) {
+        let panel = NonFocusingPanel(
+            contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false
+        )
+        // Black, like the strip beside the camera above a full-screen window.
+        panel.backgroundColor = .black
+        panel.hasShadow = false
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.animationBehavior = .none
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        let picture = SnapshotView(frame: .zero)
+        let host = NSView(frame: .zero)
+        host.addSubview(picture)
+        panel.contentView = host
+        return (panel, picture)
     }
 
     /// Folds the snapshot up and takes it off the screen. The paper moves outside the
@@ -203,6 +250,7 @@ public final class SnapshotOverlay {
     /// never fires.
     public func fadeOut(duration: TimeInterval, completion: @escaping @Sendable () -> Void) {
         cancelEnding()
+        hideFullScreenCover()
 
         let start = Date()
         endingTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { _ in
@@ -224,14 +272,17 @@ public final class SnapshotOverlay {
 
     public func dismiss() {
         cancelEnding()
+        hideFullScreenCover()
         panel.orderOut(nil)
         panel.alphaValue = 1
     }
 }
 
 extension SnapshotOverlay: OverlayPresenting {
-    public func show(_ snapshot: WindowSnapshot, mainDisplayHeight: CGFloat) {
-        show(snapshot, mainDisplayHeight: mainDisplayHeight, tinted: debugTint)
+    public func show(_ snapshot: WindowSnapshot, mainDisplayHeight: CGFloat, fullScreen: Bool) {
+        show(
+            snapshot, mainDisplayHeight: mainDisplayHeight, tinted: debugTint, fullScreen: fullScreen
+        )
     }
 
     public func foldAway() {

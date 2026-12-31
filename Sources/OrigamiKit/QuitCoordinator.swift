@@ -18,13 +18,19 @@ public protocol AppProbing {
     func windowExists(_ id: CGWindowID) -> Bool
     /// Whether it is as big as a whole display, menu bar included.
     func fillsADisplay(_ window: WindowInfo) -> Bool
+    /// Whether it has a full-screen Space to itself. Once it closes, macOS slides back to the
+    /// desktop.
+    func isFullScreen(_ window: WindowInfo) -> Bool
+    /// Goes up each time the display finishes sliding to another Space.
+    var spaceChanges: Int { get }
 }
 
 /// What the coordinator needs from the overlay, so the state machine can be tested
 /// without a window server.
 @MainActor
 public protocol OverlayPresenting: AnyObject {
-    func show(_ snapshot: WindowSnapshot, mainDisplayHeight: CGFloat)
+    /// - Parameter fullScreen: keep it still, over the whole display, while the Spaces slide.
+    func show(_ snapshot: WindowSnapshot, mainDisplayHeight: CGFloat, fullScreen: Bool)
     /// Plays the ending, then takes the overlay down.
     func foldAway()
     func dismiss()
@@ -59,6 +65,8 @@ public final class QuitCoordinator {
         public var answer = Duration.seconds(5)
         /// How long before its app exits a window may close and still fold.
         public var closing = Duration.milliseconds(800)
+        /// How long after its app exits a full-screen window waits for the desktop to slide in.
+        public var sliding = Duration.seconds(1)
         /// Stop following after this, however long the question stays open.
         public var longestFollow = Duration.seconds(600)
         public var poll = Duration.milliseconds(16)
@@ -79,6 +87,7 @@ public final class QuitCoordinator {
         let window: WindowInfo
         /// All the windows it had at the time.
         let known: Set<CGWindowID>
+        let isFullScreen: Bool
     }
 
     private struct Follow {
@@ -132,11 +141,15 @@ public final class QuitCoordinator {
 
         let request = Request(
             window: window,
-            known: Set(probe.visibleWindows(ofPID: pid).map(\.id)).union([window.id])
+            known: Set(probe.visibleWindows(ofPID: pid).map(\.id)).union([window.id]),
+            isFullScreen: probe.isFullScreen(window)
         )
+        let spaceChanges = probe.spaceChanges
 
         // Cover the window before it can disappear, then ask the app to quit.
-        overlay.show(snapshot, mainDisplayHeight: mainDisplayHeight)
+        overlay.show(
+            snapshot, mainDisplayHeight: mainDisplayHeight, fullScreen: request.isFullScreen
+        )
         _ = terminator.terminate(pid: pid)
 
         let clock = ContinuousClock()
@@ -153,8 +166,19 @@ public final class QuitCoordinator {
             try? await Task.sleep(for: timing.poll)
         }
 
+        if request.isFullScreen { await desktopInView(since: spaceChanges) }
         overlay.foldAway()
         return .quit
+    }
+
+    /// Waits for the display to finish sliding from a full-screen window that has closed, so
+    /// that it folds over the desktop.
+    private func desktopInView(since changes: Int) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timing.sliding)
+        while probe.spaceChanges == changes, clock.now < deadline {
+            try? await Task.sleep(for: timing.poll)
+        }
     }
 
     // MARK: - After a question
@@ -165,8 +189,10 @@ public final class QuitCoordinator {
     }
 
     private func hasQuestion(_ windows: [WindowInfo], _ request: Request) -> Bool {
-        // As a full-screen window closes, macOS puts a blank one in its place for a moment.
-        windows.contains { !request.known.contains($0.id) && !probe.fillsADisplay($0) }
+        // As a full-screen window closes, macOS puts others in its place for a moment. A
+        // question comes while it is still there.
+        if request.isFullScreen, !windows.contains(where: { $0.id == request.window.id }) { return false }
+        return windows.contains { !request.known.contains($0.id) && !probe.fillsADisplay($0) }
     }
 
     private func follow(_ request: Request, snapshot: WindowSnapshot) {
@@ -193,6 +219,8 @@ public final class QuitCoordinator {
         var origin = snapshot.windowBounds.origin
         // A toolbar above the window is in the picture too.
         let above = window.bounds.minY - snapshot.windowBounds.minY
+        // As of when the window was last on screen.
+        var spaceChanges = probe.spaceChanges
 
         /// Once the window has closed, its picture stands in for it until the app exits.
         var isCovered = false
@@ -203,7 +231,7 @@ public final class QuitCoordinator {
                     windowBounds: CGRect(origin: origin, size: snapshot.windowBounds.size),
                     scale: snapshot.scale, metrics: snapshot.metrics
                 ),
-                mainDisplayHeight: mainDisplayHeight
+                mainDisplayHeight: mainDisplayHeight, fullScreen: request.isFullScreen
             )
             isCovered = true
         }
@@ -218,6 +246,11 @@ public final class QuitCoordinator {
             guard probe.isRunning(pid: pid) else {
                 guard isRecent || isCovered, !isRunning else { return false }
                 if !isCovered { cover() }
+                if request.isFullScreen {
+                    await desktopInView(since: spaceChanges)
+                    // Another quit may have taken the overlay meanwhile.
+                    if isRunning || Task.isCancelled { return false }
+                }
                 overlay.foldAway()
                 return true
             }
@@ -230,8 +263,12 @@ public final class QuitCoordinator {
             let windows = probe.visibleWindows(ofPID: pid)
             let isFrontmost = probe.isFrontmost(pid: pid)
             if let seen = windows.first(where: { $0.id == window.id }) {
-                origin = CGPoint(x: seen.bounds.minX, y: seen.bounds.minY - above)
+                // The blank window means full screen is sliding away, taking this one with it.
+                if !windows.contains(where: { !request.known.contains($0.id) && probe.fillsADisplay($0) }) {
+                    origin = CGPoint(x: seen.bounds.minX, y: seen.bounds.minY - above)
+                }
                 lastSeen = now
+                spaceChanges = probe.spaceChanges
             } else if isRecent, !isCovered, !isRunning, !probe.windowExists(window.id) {
                 cover()
             } else if !isFrontmost, !isCovered {
@@ -301,6 +338,16 @@ public struct SystemAppProbe: AppProbing {
             window.bounds.width >= $0.width && window.bounds.height >= $0.height
         }
     }
+
+    public func isFullScreen(_ window: WindowInfo) -> Bool {
+        guard Spaces.shared.isFullScreen else { return false }
+        // Two apps can share a full-screen Space, side by side.
+        return SystemScreens.current().contains {
+            $0.frame.minX == window.bounds.minX && $0.frame.width == window.bounds.width
+        }
+    }
+
+    public var spaceChanges: Int { Spaces.shared.changes }
 
     private static func isOnADisplay(_ bounds: CGRect) -> Bool {
         var count: UInt32 = 0

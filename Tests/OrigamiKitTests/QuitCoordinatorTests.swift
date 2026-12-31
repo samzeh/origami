@@ -51,13 +51,18 @@ private final class FakeProbe: AppProbing {
         var origin = CGPoint.zero
         /// Whether the window has been closed, rather than just being out of view.
         var closed = false
+        var spaceChanges = 0
     }
 
     var steps: [Step]
     /// Before the app is asked to quit, only its window is there.
     private(set) var step = Step()
+    let fullScreen: Bool
 
-    init(_ steps: [Step]) { self.steps = steps }
+    init(_ steps: [Step], fullScreen: Bool) {
+        self.steps = steps
+        self.fullScreen = fullScreen
+    }
 
     func isRunning(pid: pid_t) -> Bool {
         guard pid == 42 else { return false }
@@ -68,6 +73,12 @@ private final class FakeProbe: AppProbing {
     func windowExists(_ id: CGWindowID) -> Bool { !step.closed }
     /// Window 99 stands for the blank one macOS shows as a full-screen window closes.
     func fillsADisplay(_ window: WindowInfo) -> Bool { window.id == 99 }
+    func isFullScreen(_ window: WindowInfo) -> Bool { fullScreen }
+    /// Moves on to the next step once the app has exited, as nothing else asks by then.
+    var spaceChanges: Int {
+        if !step.running { step = steps.count > 1 ? steps.removeFirst() : steps[0] }
+        return step.spaceChanges
+    }
     func visibleWindows(ofPID pid: pid_t) -> [WindowInfo] {
         guard pid == 42 else { return [] }
         return step.windows.map {
@@ -85,11 +96,19 @@ private final class FakeOverlay: OverlayPresenting {
     let recorder: Recorder
     private(set) var shownAt: [CGRect] = []
     init(recorder: Recorder) { self.recorder = recorder }
-    func show(_ snapshot: WindowSnapshot, mainDisplayHeight: CGFloat) {
+    private(set) var wasFullScreen = false
+    func show(_ snapshot: WindowSnapshot, mainDisplayHeight: CGFloat, fullScreen: Bool) {
+        wasFullScreen = fullScreen
         shownAt.append(snapshot.windowBounds)
         recorder.record("show")
     }
-    func foldAway() { recorder.record("foldAway") }
+    var probe: FakeProbe?
+    /// How often the Space had changed by the time it folded.
+    private(set) var spaceChangesAtFold: Int?
+    func foldAway() {
+        spaceChangesAtFold = probe?.step.spaceChanges
+        recorder.record("foldAway")
+    }
     func dismiss() { recorder.record("dismiss") }
 }
 
@@ -107,11 +126,14 @@ private func makeCoordinator(
     recorder: Recorder,
     captureFails: Bool = false,
     processDies: Bool = true,
-    script: [FakeProbe.Step]? = nil
+    script: [FakeProbe.Step]? = nil,
+    fullScreen: Bool = false
 ) -> (QuitCoordinator, FakeOverlay) {
     let overlay = FakeOverlay(recorder: recorder)
-    let probe = FakeProbe(script ?? [.init(running: !processDies)])
+    let probe = FakeProbe(script ?? [.init(running: !processDies)], fullScreen: fullScreen)
+    overlay.probe = probe
     var timing = QuitCoordinator.Timing()
+    timing.sliding = .milliseconds(200)
     timing.termination = .milliseconds(60)
     timing.answer = .milliseconds(800)
     timing.closing = .milliseconds(300)
@@ -157,6 +179,47 @@ struct QuitCoordinatorTests {
         #expect(outcome == .quit)
         #expect(recorder.events.contains("foldAway"))
         #expect(recorder.events.contains("dismiss") == false)
+    }
+
+    @Test("folds a full-screen window once the desktop is in view, whatever else flashes up")
+    func foldsFullScreen() async {
+        let recorder = Recorder()
+        let gone = FakeProbe.Step(running: false, windows: [], closed: true)
+        var arrived = gone
+        arrived.spaceChanges = 1
+        // The blank window, then one that is not even its size.
+        let (coordinator, overlay) = makeCoordinator(recorder: recorder, script: [
+            .init(), .init(windows: [99], closed: true), .init(windows: [99, 3], closed: true),
+            gone, gone, gone, arrived,
+        ], fullScreen: true)
+
+        let outcome = await coordinator.handleQuit(of: makeWindow())
+
+        #expect(outcome == .quit)
+        #expect(overlay.wasFullScreen)
+        #expect(overlay.spaceChangesAtFold == 1)
+        #expect(recorder.events.contains("foldAway"))
+        #expect(recorder.events.contains("dismiss") == false)
+    }
+
+    @Test("folds a full-screen window in place, though it slides away as it closes")
+    func foldsFullScreenAfterAnswering() async {
+        let recorder = Recorder()
+        let (coordinator, overlay) = makeCoordinator(recorder: recorder, script: [
+            .init(windows: [1, 2]), .init(), .init(windows: [99, 1], origin: CGPoint(x: 1099, y: 0)),
+            .init(running: false, windows: [], closed: true),
+            .init(running: false, windows: [], closed: true, spaceChanges: 1),
+        ], fullScreen: true)
+
+        let folded = await withCheckedContinuation { done in
+            coordinator.onFollowEnded = { _, folded in done.resume(returning: folded) }
+            Task { _ = await coordinator.handleQuit(of: makeWindow()) }
+        }
+
+        #expect(folded)
+        #expect(overlay.wasFullScreen)
+        #expect(overlay.spaceChangesAtFold == 1)
+        #expect(overlay.shownAt.last?.origin == .zero)
     }
 
     @Test("dismisses the overlay when the app refuses to quit")
@@ -237,17 +300,6 @@ struct QuitCoordinatorTests {
         )
         #expect(result.folded == true)
         #expect(result.events.suffix(2) == ["show", "foldAway"])
-    }
-
-    @Test("the blank window as full screen closes is not a question")
-    func blankWindowIsNotAQuestion() async {
-        let recorder = Recorder()
-        let (coordinator, _) = makeCoordinator(
-            recorder: recorder, script: [.init(), .init(windows: [99]), .init(running: false, windows: [])]
-        )
-
-        #expect(await coordinator.handleQuit(of: makeWindow()) == .quit)
-        #expect(recorder.events.last == "foldAway")
     }
 
     @Test("cancelling leaves the window alone")
