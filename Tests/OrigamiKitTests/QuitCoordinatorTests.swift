@@ -74,9 +74,10 @@ private final class FakeProbe: AppProbing {
     /// Window 99 stands for the blank one macOS shows as a full-screen window closes.
     func fillsADisplay(_ window: WindowInfo) -> Bool { window.id == 99 }
     func isFullScreen(_ window: WindowInfo) -> Bool { fullScreen }
-    /// Moves on to the next step once the app has exited, as nothing else asks by then.
+    /// Moves on to the next step once the window has closed or the app has exited, as nothing
+    /// else asks by then.
     var spaceChanges: Int {
-        if !step.running { step = steps.count > 1 ? steps.removeFirst() : steps[0] }
+        if !step.running || step.closed { step = steps.count > 1 ? steps.removeFirst() : steps[0] }
         return step.spaceChanges
     }
     func visibleWindows(ofPID pid: pid_t) -> [WindowInfo] {

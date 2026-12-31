@@ -2,9 +2,9 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 
-/// Intercepts Cmd+Q system-wide with a `CGEventTap`.
+/// Intercepts Cmd+Q, and clicks on Quit in the Dock, system-wide with a `CGEventTap`.
 ///
-/// An event tap is a callback spliced into the window server's keystroke stream;
+/// An event tap is a callback spliced into the window server's stream of events;
 /// returning nil from it deletes the event. Two constraints shape everything here:
 /// it needs Accessibility permission, and a slow callback gets the tap evicted.
 public final class HotkeyTap {
@@ -23,16 +23,25 @@ public final class HotkeyTap {
     /// Called on the main actor once a Cmd+Q has been swallowed.
     public typealias Handler = @MainActor @Sendable (WindowInfo) -> Void
 
+    /// The same for the mouse choosing something at a point. Returning false passes it through;
+    /// returning true means it has been dealt with.
+    public typealias ClickHandler = @MainActor @Sendable (CGPoint) -> Bool
+
     private let decide: Decision
     private let handler: Handler
+    private let click: ClickHandler
+    private var pick = MenuPick()
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
 
     public var isRunning: Bool { tap != nil }
 
-    public init(decide: @escaping Decision, handler: @escaping Handler) {
+    public init(
+        decide: @escaping Decision, handler: @escaping Handler, click: @escaping ClickHandler
+    ) {
         self.decide = decide
         self.handler = handler
+        self.click = click
     }
 
     /// Whether Accessibility is granted. Without it the tap cannot be created.
@@ -49,7 +58,10 @@ public final class HotkeyTap {
         guard Self.isTrusted else { throw TapError.accessibilityNotTrusted }
         guard tap == nil else { return }
 
-        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
+        let events: [CGEventType] = [
+            .keyDown, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+        ]
+        let mask = events.reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let userInfo else { return Unmanaged.passUnretained(event) }
             let tap = Unmanaged<HotkeyTap>.fromOpaque(userInfo).takeUnretainedValue()
@@ -94,7 +106,21 @@ public final class HotkeyTap {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return passThrough
         }
-        guard type == .keyDown else { return passThrough }
+        switch type {
+        case .keyDown: break
+        case .leftMouseDown, .rightMouseDown:
+            pick.press(at: event.location)
+            guard choose(at: event.location) else { return passThrough }
+            pick.take()
+            return nil
+        case .leftMouseUp, .rightMouseUp:
+            switch pick.release(at: event.location) {
+            case .ignore: return passThrough
+            case .swallow: return nil
+            case .choose: return choose(at: event.location) ? nil : passThrough
+            }
+        default: return passThrough
+        }
 
         let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
         guard HotkeyMatch.isQuitShortcut(keyCode: keyCode, flags: event.flags) else {
@@ -113,5 +139,10 @@ public final class HotkeyTap {
             return true
         }
         return swallow ? nil : passThrough
+    }
+
+    private func choose(at point: CGPoint) -> Bool {
+        let click = self.click
+        return MainActor.assumeIsolated { click(point) }
     }
 }
