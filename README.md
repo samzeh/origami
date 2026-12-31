@@ -136,3 +136,13 @@ swift run origami-capture --fold
 This tool also saves its picture of the window to a `captures` folder, and your terminal needs Screen Recording permission to run it.
 
 The folds are drawn with Metal. The crease patterns and timing were designed in Figma, and the flight paths are worked out in code.
+
+---
+
+## Credits
+
+The idea was inspired by [pranaviram](https://x.com/pranavibuilds) and their [Origami Motion plugin for Figma](https://x.com/pranavibuilds/status/2131394043024212273), which was also used to design the folds.
+
+## License
+
+[MIT](LICENSE)
