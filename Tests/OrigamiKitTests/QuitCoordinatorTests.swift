@@ -45,8 +45,12 @@ private struct FakeTerminator: AppTerminating, @unchecked Sendable {
 private final class FakeProbe: AppProbing {
     struct Step {
         var running = true
+        var frontmost = true
         /// Window ids on screen; 1 is the window being quit.
         var windows: [CGWindowID] = [1]
+        var origin = CGPoint.zero
+        /// Whether the window has been closed, rather than just being out of view.
+        var closed = false
     }
 
     var steps: [Step]
@@ -56,18 +60,21 @@ private final class FakeProbe: AppProbing {
     init(_ steps: [Step]) { self.steps = steps }
 
     func isRunning(pid: pid_t) -> Bool {
-        step = steps.count > 1 ? steps.removeFirst() : steps[0]
+        guard pid == 42 else { return false }
+        if !steps.isEmpty { step = steps.count > 1 ? steps.removeFirst() : steps[0] }
         return step.running
     }
-    func isFrontmost(pid: pid_t) -> Bool { true }
-    func windowExists(_ id: CGWindowID) -> Bool { true }
+    func isFrontmost(pid: pid_t) -> Bool { step.frontmost }
+    func windowExists(_ id: CGWindowID) -> Bool { !step.closed }
     /// Window 99 stands for the blank one macOS shows as a full-screen window closes.
     func fillsADisplay(_ window: WindowInfo) -> Bool { window.id == 99 }
     func visibleWindows(ofPID pid: pid_t) -> [WindowInfo] {
-        step.windows.map {
+        guard pid == 42 else { return [] }
+        return step.windows.map {
             WindowInfo(
                 id: $0, ownerPID: pid, layer: 0,
-                bounds: CGRect(x: 0, y: 0, width: 400, height: 300), alpha: 1, title: nil
+                bounds: CGRect(origin: step.origin, size: CGSize(width: 400, height: 300)),
+                alpha: 1, title: nil
             )
         }
     }
@@ -76,17 +83,21 @@ private final class FakeProbe: AppProbing {
 @MainActor
 private final class FakeOverlay: OverlayPresenting {
     let recorder: Recorder
+    private(set) var shownAt: [CGRect] = []
     init(recorder: Recorder) { self.recorder = recorder }
-    func show(_ snapshot: WindowSnapshot, mainDisplayHeight: CGFloat) { recorder.record("show") }
+    func show(_ snapshot: WindowSnapshot, mainDisplayHeight: CGFloat) {
+        shownAt.append(snapshot.windowBounds)
+        recorder.record("show")
+    }
     func foldAway() { recorder.record("foldAway") }
     func dismiss() { recorder.record("dismiss") }
 }
 
 private struct CaptureFailed: Error {}
 
-private func makeWindow() -> WindowInfo {
+private func makeWindow(pid: pid_t = 42) -> WindowInfo {
     WindowInfo(
-        id: 1, ownerPID: 42, layer: 0,
+        id: 1, ownerPID: pid, layer: 0,
         bounds: CGRect(x: 0, y: 0, width: 400, height: 300), alpha: 1, title: "Doc"
     )
 }
@@ -99,13 +110,17 @@ private func makeCoordinator(
     script: [FakeProbe.Step]? = nil
 ) -> (QuitCoordinator, FakeOverlay) {
     let overlay = FakeOverlay(recorder: recorder)
+    let probe = FakeProbe(script ?? [.init(running: !processDies)])
     var timing = QuitCoordinator.Timing()
     timing.termination = .milliseconds(60)
+    timing.answer = .milliseconds(800)
+    timing.closing = .milliseconds(300)
     timing.poll = .milliseconds(2)
+    timing.idlePoll = .milliseconds(2)
     let coordinator = QuitCoordinator(
         capturer: FakeCapturer(recorder: recorder, failure: captureFails ? CaptureFailed() : nil),
         terminator: FakeTerminator(recorder: recorder),
-        probe: FakeProbe(script ?? [.init(running: !processDies)]),
+        probe: probe,
         overlay: overlay,
         mainDisplayHeight: 1000,
         timing: timing
@@ -187,15 +202,41 @@ struct QuitCoordinatorTests {
 
     // MARK: - Apps that ask something first
 
-    @Test("a question is uncovered at once")
-    func uncoversQuestion() async {
+    /// Quits, then waits for the follow-up to end. Returns whether it folded.
+    private func quitAndFollow(
+        _ script: [FakeProbe.Step]
+    ) async -> (outcome: QuitCoordinator.Outcome, folded: Bool?, events: [String], shownAt: [CGRect]) {
         let recorder = Recorder()
-        let (coordinator, _) = makeCoordinator(
-            recorder: recorder, script: [.init(), .init(windows: [2, 1])]
-        )
+        let (coordinator, overlay) = makeCoordinator(recorder: recorder, script: script)
+        var folded: Bool?
+        coordinator.onFollowEnded = { folded = $1 }
+        let outcome = await coordinator.handleQuit(of: makeWindow())
+        for _ in 0..<2000 where folded == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        return (outcome, folded, recorder.events, overlay.shownAt)
+    }
 
-        #expect(await coordinator.handleQuit(of: makeWindow()) == .asked)
-        #expect(recorder.events == ["capture", "show", "terminate", "dismiss"])
+    @Test("a question is uncovered at once, and the window folds when the answer lets it quit")
+    func foldsAfterAnswer() async {
+        let asking = FakeProbe.Step(windows: [2, 1], origin: CGPoint(x: 30, y: 40))
+        let result = await quitAndFollow(
+            [.init(), .init()] + Array(repeating: asking, count: 40)
+                // Answered: its windows close, then it exits.
+                + [.init(windows: [], closed: true), .init(windows: [], closed: true), .init(running: false, windows: [], closed: true)]
+        )
+        #expect(result.outcome == .asked)
+        #expect(result.folded == true)
+        #expect(result.events == ["capture", "show", "terminate", "dismiss", "show", "foldAway"])
+        // Where the window was by then, not where it started.
+        #expect(result.shownAt.last == CGRect(x: 30, y: 40, width: 400, height: 300))
+    }
+
+    @Test("an app that exits without closing its window first still folds")
+    func foldsWhenExitIsSudden() async {
+        let result = await quitAndFollow(
+            Array(repeating: .init(windows: [2, 1]), count: 5) + [.init(running: false, windows: [])]
+        )
+        #expect(result.folded == true)
+        #expect(result.events.suffix(2) == ["show", "foldAway"])
     }
 
     @Test("the blank window as full screen closes is not a question")
@@ -206,6 +247,64 @@ struct QuitCoordinatorTests {
         )
 
         #expect(await coordinator.handleQuit(of: makeWindow()) == .quit)
+        #expect(recorder.events.last == "foldAway")
+    }
+
+    @Test("cancelling leaves the window alone")
+    func cancelLeavesWindowAlone() async {
+        let result = await quitAndFollow(Array(repeating: .init(windows: [2, 1]), count: 5) + [.init()])
+        #expect(result.outcome == .asked)
+        #expect(result.folded == false)
+        #expect(result.events == ["capture", "show", "terminate", "dismiss"])
+    }
+
+    @Test("an app that asks inside its own window still folds if it quits soon after")
+    func foldsAfterSlowQuit() async {
+        let result = await quitAndFollow(
+            Array(repeating: .init(), count: 60) + [.init(running: false, windows: [])]
+        )
+        #expect(result.outcome == .aborted)
+        #expect(result.folded == true)
+    }
+
+    @Test("changing Space while it asks does not put a picture on the other one")
+    func changingSpaceShowsNothing() async {
+        let result = await quitAndFollow(
+            Array(repeating: .init(windows: [2, 1]), count: 5)
+                + Array(repeating: .init(frontmost: false, windows: []), count: 60)
+                + [.init(running: false, frontmost: false, windows: [])]
+        )
+        #expect(result.folded == false)
+        #expect(result.events == ["capture", "show", "terminate", "dismiss"])
+    }
+
+    @Test("a window that closes while its app stays open is not covered for long")
+    func closedWindowIsNotCoveredForLong() async {
+        let result = await quitAndFollow(
+            Array(repeating: .init(windows: [2, 1]), count: 5) + [.init(windows: [], closed: true)]
+        )
+        #expect(result.folded == false)
+        #expect(result.events == ["capture", "show", "terminate", "dismiss", "show", "dismiss"])
+    }
+
+    @Test("a hidden window is not covered")
+    func hiddenWindowIsNotCovered() async {
+        let result = await quitAndFollow(
+            Array(repeating: .init(windows: [2, 1]), count: 5) + [.init(windows: [])]
+        )
+        #expect(result.folded == false)
+        #expect(result.events == ["capture", "show", "terminate", "dismiss"])
+    }
+
+    @Test("Cmd+Q again does not cover the question, and other apps can still quit")
+    func questionDoesNotBlockOthers() async {
+        let recorder = Recorder()
+        let (coordinator, _) = makeCoordinator(recorder: recorder, script: [.init(windows: [2, 1])])
+        #expect(await coordinator.handleQuit(of: makeWindow()) == .asked)
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(await coordinator.handleQuit(of: makeWindow()) == .ignored)
+        #expect(recorder.events.last == "dismiss")
+        #expect(await coordinator.handleQuit(of: makeWindow(pid: 7)) == .quit)
         #expect(recorder.events.last == "foldAway")
     }
 }

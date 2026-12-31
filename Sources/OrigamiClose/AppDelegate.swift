@@ -26,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             overlay: overlay,
             mainDisplayHeight: SystemScreens.mainDisplayHeight()
         )
+        coordinator?.onFollowEnded = { [weak self] pid, folded in
+            self?.log("  pid \(pid): \(folded ? "quit after answering; folded" : "stopped following")")
+        }
         ClosingScenes.prepare()
         setUpMenuBar()
         requestScreenRecordingIfNeeded()

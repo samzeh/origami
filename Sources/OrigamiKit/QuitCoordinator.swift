@@ -33,7 +33,8 @@ public protocol OverlayPresenting: AnyObject {
 /// Runs the swap: cover the window, ask the app to quit, then animate only once the
 /// app has really gone. Every failure path still quits the app.
 ///
-/// An app may ask something first ("Do you want to save?"). Then the cover comes straight off.
+/// An app may ask something first ("Do you want to save?"). Then the cover comes straight
+/// off, and the app is followed in the background, so it still folds if the answer lets it go.
 @MainActor
 public final class QuitCoordinator {
 
@@ -46,14 +47,22 @@ public final class QuitCoordinator {
         case aborted
         /// Capture failed, so the app was quit with no snapshot at all.
         case quitWithoutAnimation
-        /// A quit was already in flight.
+        /// A quit was already in flight, or this app is still waiting for an answer.
         case ignored
     }
 
     public struct Timing: Sendable {
         /// How long to wait for the app to exit before giving the window back.
         public var termination = Duration.milliseconds(1500)
+        /// How long after a question goes away the app may take to exit. Longer than that and
+        /// the answer was Cancel.
+        public var answer = Duration.seconds(5)
+        /// How long before its app exits a window may close and still fold.
+        public var closing = Duration.milliseconds(800)
+        /// Stop following after this, however long the question stays open.
+        public var longestFollow = Duration.seconds(600)
         public var poll = Duration.milliseconds(16)
+        public var idlePoll = Duration.milliseconds(250)
 
         public init() {}
     }
@@ -71,6 +80,14 @@ public final class QuitCoordinator {
         /// All the windows it had at the time.
         let known: Set<CGWindowID>
     }
+
+    private struct Follow {
+        let task: Task<Void, Never>
+        let request: Request
+    }
+    private var follows: [pid_t: Follow] = [:]
+    /// Called when a followed app exits (true) or is given up on (false).
+    public var onFollowEnded: ((pid_t, Bool) -> Void)?
 
     /// Re-read before each quit, so attaching or rearranging displays is picked up.
     public var mainDisplayHeight: CGFloat
@@ -94,6 +111,12 @@ public final class QuitCoordinator {
     public func handleQuit(of window: WindowInfo) async -> Outcome {
         guard !isRunning else { return .ignored }
         let pid = window.ownerPID
+        if let follow = follows[pid] {
+            // Its question is still on screen: do not cover that up again.
+            if isAsking(follow.request) { return .ignored }
+            follow.task.cancel()
+            follows[pid] = nil
+        }
         isRunning = true
         defer { isRunning = false }
 
@@ -124,6 +147,7 @@ public final class QuitCoordinator {
                 // Take the snapshot straight down, so the real window and whatever it is
                 // asking are visible.
                 overlay.dismiss()
+                follow(request, snapshot: snapshot)
                 return asking ? .asked : .aborted
             }
             try? await Task.sleep(for: timing.poll)
@@ -133,12 +157,93 @@ public final class QuitCoordinator {
         return .quit
     }
 
+    // MARK: - After a question
+
     /// Whether it has a window that was not there when it was asked to quit.
     private func isAsking(_ request: Request) -> Bool {
+        hasQuestion(probe.visibleWindows(ofPID: request.window.ownerPID), request)
+    }
+
+    private func hasQuestion(_ windows: [WindowInfo], _ request: Request) -> Bool {
         // As a full-screen window closes, macOS puts a blank one in its place for a moment.
-        probe.visibleWindows(ofPID: request.window.ownerPID).contains {
-            !request.known.contains($0.id) && !probe.fillsADisplay($0)
+        windows.contains { !request.known.contains($0.id) && !probe.fillsADisplay($0) }
+    }
+
+    private func follow(_ request: Request, snapshot: WindowSnapshot) {
+        let pid = request.window.ownerPID
+        let task = Task { [weak self] in
+            guard let folded = await self?.watch(request, snapshot: snapshot) else { return }
+            self?.follows[pid] = nil
+            self?.onFollowEnded?(pid, folded)
         }
+        follows[pid] = Follow(task: task, request: request)
+    }
+
+    /// Waits for the app to exit after all, and folds its window if it does. Returns nil if a
+    /// newer quit took over.
+    private func watch(_ request: Request, snapshot: WindowSnapshot) async -> Bool? {
+        let window = request.window
+        let pid = window.ownerPID
+        let clock = ContinuousClock()
+        let end = clock.now.advanced(by: timing.longestFollow)
+        // When the question was last on screen, and when the window itself was.
+        var lastBusy = clock.now
+        var lastSeen: ContinuousClock.Instant?
+        // It may be moved while the question is up.
+        var origin = snapshot.windowBounds.origin
+
+        /// Once the window has closed, its picture stands in for it until the app exits.
+        var isCovered = false
+        func cover() {
+            overlay.show(
+                WindowSnapshot(
+                    image: snapshot.image,
+                    windowBounds: CGRect(origin: origin, size: snapshot.windowBounds.size),
+                    scale: snapshot.scale, metrics: snapshot.metrics
+                ),
+                mainDisplayHeight: mainDisplayHeight
+            )
+            isCovered = true
+        }
+
+        while !Task.isCancelled {
+            // Another quit has taken the overlay, picture and all.
+            if isCovered, isRunning { return false }
+            let now = clock.now
+            // Whether it was in view until just now.
+            let isRecent = lastSeen.map { now < $0.advanced(by: timing.closing) } ?? false
+
+            guard probe.isRunning(pid: pid) else {
+                guard isRecent || isCovered, !isRunning else { return false }
+                if !isCovered { cover() }
+                overlay.foldAway()
+                return true
+            }
+            if isCovered, !isRecent {
+                // It closed its window but is not exiting.
+                overlay.dismiss()
+                return false
+            }
+
+            let windows = probe.visibleWindows(ofPID: pid)
+            let isFrontmost = probe.isFrontmost(pid: pid)
+            if let seen = windows.first(where: { $0.id == window.id }) {
+                origin = seen.bounds.origin
+                lastSeen = now
+            } else if isRecent, !isCovered, !isRunning, !probe.windowExists(window.id) {
+                cover()
+            } else if !isFrontmost, !isCovered {
+                // Left behind on another Space: a picture of it does not belong on this one.
+                lastSeen = nil
+            }
+            // With another app in front, the question may just be waiting on another Space.
+            if !isFrontmost || hasQuestion(windows, request) { lastBusy = now }
+
+            if now >= end || now >= lastBusy.advanced(by: timing.answer) { return false }
+            try? await Task.sleep(for: isFrontmost ? timing.poll : timing.idlePoll)
+        }
+        if isCovered, !isRunning { overlay.dismiss() }
+        return nil
     }
 }
 
