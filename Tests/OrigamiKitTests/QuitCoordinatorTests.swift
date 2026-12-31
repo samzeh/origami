@@ -40,13 +40,14 @@ private struct FakeTerminator: AppTerminating, @unchecked Sendable {
     }
 }
 
-private struct FakeWatcher: ProcessWatching, @unchecked Sendable {
-    let recorder: Recorder
-    let didTerminate: Bool
-    func awaitTermination(pid: pid_t, timeout: Duration) async -> Bool {
-        recorder.record("await")
-        return didTerminate
-    }
+@MainActor
+private struct FakeProbe: AppProbing {
+    let running: Bool
+    func isRunning(pid: pid_t) -> Bool { running }
+    func isFrontmost(pid: pid_t) -> Bool { true }
+    func visibleWindows(ofPID pid: pid_t) -> [WindowInfo] { [] }
+    func windowExists(_ id: CGWindowID) -> Bool { true }
+    func fillsADisplay(_ window: WindowInfo) -> Bool { false }
 }
 
 @MainActor
@@ -74,12 +75,16 @@ private func makeCoordinator(
     processDies: Bool = true
 ) -> (QuitCoordinator, FakeOverlay) {
     let overlay = FakeOverlay(recorder: recorder)
+    var timing = QuitCoordinator.Timing()
+    timing.termination = .milliseconds(60)
+    timing.poll = .milliseconds(2)
     let coordinator = QuitCoordinator(
         capturer: FakeCapturer(recorder: recorder, failure: captureFails ? CaptureFailed() : nil),
         terminator: FakeTerminator(recorder: recorder),
-        watcher: FakeWatcher(recorder: recorder, didTerminate: processDies),
+        probe: FakeProbe(running: !processDies),
         overlay: overlay,
-        mainDisplayHeight: 1000
+        mainDisplayHeight: 1000,
+        timing: timing
     )
     return (coordinator, overlay)
 }

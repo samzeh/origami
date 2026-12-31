@@ -22,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator = QuitCoordinator(
             capturer: ScreenCaptureKitCapturer(),
             terminator: RunningApplicationTerminator(),
-            watcher: WorkspaceProcessWatcher(),
+            probe: SystemAppProbe(),
             overlay: overlay,
             mainDisplayHeight: SystemScreens.mainDisplayHeight()
         )

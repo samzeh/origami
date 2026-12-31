@@ -7,10 +7,17 @@ public protocol AppTerminating: Sendable {
     func terminate(pid: pid_t) -> Bool
 }
 
-/// Waits for a process to actually exit. Returns false if it is still alive when
-/// the timeout expires, which is how a save dialog shows up.
-public protocol ProcessWatching: Sendable {
-    func awaitTermination(pid: pid_t, timeout: Duration) async -> Bool
+/// What can be seen of another app from outside, at this instant.
+@MainActor
+public protocol AppProbing {
+    func isRunning(pid: pid_t) -> Bool
+    func isFrontmost(pid: pid_t) -> Bool
+    /// Its windows on the current Space, big enough to be something the user could read.
+    func visibleWindows(ofPID pid: pid_t) -> [WindowInfo]
+    /// False once a window is closed for good; true if it is only hidden or on another Space.
+    func windowExists(_ id: CGWindowID) -> Bool
+    /// Whether it is as big as a whole display, menu bar included.
+    func fillsADisplay(_ window: WindowInfo) -> Bool
 }
 
 /// What the coordinator needs from the overlay, so the state machine can be tested
@@ -39,13 +46,19 @@ public final class QuitCoordinator {
         case ignored
     }
 
-    /// How long to wait for the app to exit before assuming it put up a dialog.
-    public static let terminationTimeout = Duration.milliseconds(1500)
+    public struct Timing: Sendable {
+        /// How long to wait for the app to exit before giving the window back.
+        public var termination = Duration.milliseconds(1500)
+        public var poll = Duration.milliseconds(16)
+
+        public init() {}
+    }
 
     private let capturer: any WindowCapturing
     private let terminator: any AppTerminating
-    private let watcher: any ProcessWatching
+    private let probe: any AppProbing
     private let overlay: any OverlayPresenting
+    private let timing: Timing
     private var isRunning = false
 
     /// Re-read before each quit, so attaching or rearranging displays is picked up.
@@ -54,15 +67,17 @@ public final class QuitCoordinator {
     public init(
         capturer: any WindowCapturing,
         terminator: any AppTerminating,
-        watcher: any ProcessWatching,
+        probe: any AppProbing,
         overlay: any OverlayPresenting,
-        mainDisplayHeight: CGFloat
+        mainDisplayHeight: CGFloat,
+        timing: Timing = Timing()
     ) {
         self.capturer = capturer
         self.terminator = terminator
-        self.watcher = watcher
+        self.probe = probe
         self.overlay = overlay
         self.mainDisplayHeight = mainDisplayHeight
+        self.timing = timing
     }
 
     public func handleQuit(of window: WindowInfo) async -> Outcome {
@@ -84,16 +99,16 @@ public final class QuitCoordinator {
         overlay.show(snapshot, mainDisplayHeight: mainDisplayHeight)
         _ = terminator.terminate(pid: window.ownerPID)
 
-        let died = await watcher.awaitTermination(
-            pid: window.ownerPID,
-            timeout: Self.terminationTimeout
-        )
-
-        guard died else {
-            // Still alive: a save dialog. Take the snapshot straight down so the
-            // real window and its sheet are visible again.
-            overlay.dismiss()
-            return .aborted
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timing.termination)
+        while probe.isRunning(pid: window.ownerPID) {
+            if clock.now >= deadline {
+                // Still alive: a save dialog. Take the snapshot straight down so the
+                // real window and its sheet are visible again.
+                overlay.dismiss()
+                return .aborted
+            }
+            try? await Task.sleep(for: timing.poll)
         }
 
         overlay.foldAway()
@@ -112,23 +127,52 @@ public struct RunningApplicationTerminator: AppTerminating {
     }
 }
 
-/// Waits on the workspace's terminate notification rather than polling, with a
-/// timeout as the signal that the app put up a dialog instead of quitting.
-public struct WorkspaceProcessWatcher: ProcessWatching {
-    public init() {}
+/// Asks the workspace and the window server.
+public struct SystemAppProbe: AppProbing {
+    private let listing: any WindowListing
 
-    public func awaitTermination(pid: pid_t, timeout: Duration) async -> Bool {
-        if NSRunningApplication(processIdentifier: pid) == nil { return true }
+    public init(listing: any WindowListing = CoreGraphicsWindowListing()) {
+        self.listing = listing
+    }
 
-        let deadline = ContinuousClock().now.advanced(by: timeout)
-        while ContinuousClock().now < deadline {
-            if let app = NSRunningApplication(processIdentifier: pid) {
-                if app.isTerminated { return true }
-            } else {
-                return true
-            }
-            try? await Task.sleep(for: .milliseconds(25))
+    public func isRunning(pid: pid_t) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        return !app.isTerminated
+    }
+
+    public func isFrontmost(pid: pid_t) -> Bool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    }
+
+    public func visibleWindows(ofPID pid: pid_t) -> [WindowInfo] {
+        let windows = (try? listing.onScreenWindows()) ?? []
+        return windows.filter {
+            // Changing Space slides windows far off every display while still listing them.
+            $0.ownerPID == pid && $0.alpha > 0 && Self.isOnADisplay($0.bounds)
+                && $0.bounds.width >= WindowLocator.minimumWindowSize.width
+                && $0.bounds.height >= WindowLocator.minimumWindowSize.height
         }
-        return false
+    }
+
+    public func windowExists(_ id: CGWindowID) -> Bool {
+        let found = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
+        return found?.isEmpty == false
+    }
+
+    public func fillsADisplay(_ window: WindowInfo) -> Bool {
+        var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &displays, &count) == .success else { return false }
+        // By size alone: it may be sliding away.
+        return displays.prefix(Int(count)).map { CGDisplayBounds($0).size }.contains {
+            window.bounds.width >= $0.width && window.bounds.height >= $0.height
+        }
+    }
+
+    private static func isOnADisplay(_ bounds: CGRect) -> Bool {
+        var count: UInt32 = 0
+        // If the displays cannot be read, trust the window list.
+        guard CGGetDisplaysWithRect(bounds, 0, nil, &count) == .success else { return true }
+        return count > 0
     }
 }
