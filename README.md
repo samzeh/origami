@@ -27,7 +27,7 @@
 
 The paper is a picture of your actual window, so whatever was on screen ends up on the wings. The app underneath still quits the normal way.
 
-<!-- Demo: drag a screen recording into this file on github.com and paste the link it gives you here. -->
+https://github.com/user-attachments/assets/fb1f61e7-ca70-4f99-b384-2a0e940c561d
 
 ---
 
